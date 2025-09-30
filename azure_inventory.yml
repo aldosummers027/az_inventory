@@ -1,0 +1,34 @@
+# azure_inventory.yml
+plugin: azure.azcollection.azure_rm
+
+# Configuración clave: Usa las variables de la Credencial de AWX.
+auth_source: client_secret 
+
+# Indica al plugin que busque a través de todas las suscripciones
+# a las que tiene acceso el Service Principal (SP).
+all_subscriptions: true 
+
+# Parámetros para agrupar automáticamente las VMs
+keyed_groups:
+  # Agrupa por el nombre de la suscripción
+  - key: subscription_name
+    prefix: azure_sub
+  # Agrupa por región de Azure.
+  - key: location
+    prefix: azure_region
+  # Agrupa por Resource Group.
+  - key: resource_group
+    prefix: azure_rg
+  # Agrupa por etiquetas (ej. si existe la etiqueta 'Environment')
+  - key: tags.Environment
+    separator: ''
+    prefix: azure_env
+
+# Variables de host: Datos que se recopilan para cada VM
+host_vars:
+  - name: ansible_host
+    key: private_ip_address # Usa la IP privada para la conexión SSH/WinRM
+  - name: vm_size
+    key: hardware_profile.vm_size
+  - name: power_state
+    key: instance_view.statuses | selectattr('code', 'search', 'PowerState') | map(attribute='display_status') | first
