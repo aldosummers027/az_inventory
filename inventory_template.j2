@@ -1,0 +1,4 @@
+Subscription,Name,ResourceGroup,Location,OsType,VmSize,vCPUs,MemoryGB,State,PrivateIP,OriginalTags
+{% for vm in vms_final_list %}
+"{{ vm.subscription_name }}","{{ vm.name }}","{{ vm.resource_group }}","{{ vm.location }}","{{ vm.os_type }}","{{ vm.vm_size }}","{{ vm.vcpus }}","{{ vm.memory_gb }}","{{ vm.state }}","{{ vm.private_ip }}","{{ vm.tags }}"
+{% endfor %}

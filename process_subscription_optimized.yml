@@ -1,0 +1,69 @@
+---
+- name: "Procesando suscripción: {{ sub.display_name }}"
+  block:
+    # --- FASE 1: RECOLECCIÓN DE DATOS EN LOTES ---
+    - name: "Obteniendo TODAS las VMs para [{{ sub.display_name }}]"
+      azure.azcollection.azure_rm_virtualmachine_info:
+        subscription_id: "{{ sub.subscription_id }}"
+      register: vms_in_sub
+
+    # Solo continuar si se encontraron VMs
+    - when: vms_in_sub.vms | length > 0
+      block:
+        - name: "Obteniendo TODAS las NICs para [{{ sub.display_name }}]"
+          azure.azcollection.azure_rm_networkinterface_info:
+            subscription_id: "{{ sub.subscription_id }}"
+          register: nics_in_sub
+
+        - name: "Creando mapa de consulta para NICs (por ID)"
+          ansible.builtin.set_fact:
+            nics_map: "{{ nics_map | default({}) | combine({item.id: item}) }}"
+          loop: "{{ nics_in_sub.networkinterfaces }}"
+
+        - name: "Obteniendo ubicaciones únicas de las VMs"
+          ansible.builtin.set_fact:
+            locations: "{{ vms_in_sub.vms | map(attribute='location') | unique | list }}"
+
+        - name: "Obteniendo TODOS los SKUs para las ubicaciones encontradas"
+          azure.azcollection.azure_rm_vmsku_info:
+            subscription_id: "{{ sub.subscription_id }}"
+            location: "{{ item }}"
+          loop: "{{ locations }}"
+          register: skus_by_location
+
+        # --- CORRECCIÓN: LÓGICA ROBUSTA PARA CREAR EL MAPA DE SKUS ---
+        - name: "Creando mapa de consulta para SKUs (por Nombre) de forma segura"
+          ansible.builtin.set_fact:
+            # Convierte la lista de SKUs en un diccionario { "nombre_sku": {datos_sku} }
+            # y lo combina con el mapa existente
+            skus_map: "{{ skus_map | default({}) | combine(item.skus | items2dict(key_name='name')) }}"
+          # Itera sobre los resultados de la tarea anterior
+          loop: "{{ skus_by_location.results }}"
+          # Condición: Solo procesa los resultados que sí contienen la lista 'skus'
+          when: item.skus is defined and item.skus is not none
+
+        # --- FASE 2: PROCESAMIENTO EN MEMORIA ---
+        - name: "Construyendo la lista final de datos (procesamiento en memoria)"
+          ansible.builtin.set_fact:
+            vms_final_list: "{{ vms_final_list + [vm_details] }}"
+          loop: "{{ vms_in_sub.vms }}"
+          loop_control:
+            loop_var: vm
+            label: "{{ vm.name }}"
+          vars:
+            nic_id: "{{ vm.network_interface_ids[0] | default('') }}"
+            vm_size: "{{ vm.vm_size | default('') }}"
+            current_nic: "{{ nics_map[nic_id] | default({}) }}"
+            current_sku: "{{ skus_map[vm_size] | default({}) }}"
+            vm_details:
+              subscription_name: "{{ sub.display_name | default('N/A') }}"
+              name: "{{ vm.name | default('N/A') }}"
+              resource_group: "{{ vm.resource_group | default('N/A') }}"
+              location: "{{ vm.location | default('N/A') }}"
+              os_type: "{{ vm.os_type | default('N/A') }}"
+              vm_size: "{{ vm_size }}"
+              vcpus: "{{ current_sku.capabilities.vCPUs | default('N/A') }}"
+              memory_gb: "{{ current_sku.capabilities.MemoryGB | default('N/A') }}"
+              state: "{{ vm.power_state | default('N/A') }}"
+              private_ip: "{{ current_nic.ip_configurations[0].private_ip_address | default('N/A') }}"
+              tags: "{{ vm.tags | to_json | default('{}') }}"

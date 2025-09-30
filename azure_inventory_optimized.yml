@@ -1,0 +1,41 @@
+---
+- name: Playbook de Inventario de VMs en Azure (Optimizado)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  collections:
+    - azure.azcollection
+
+  vars:
+    output_json_path: "./azure_vm_inv_awx.json"
+    vms_final_list: [] # Inicializamos la lista final
+
+  tasks:
+    - name: 1. Obtener la lista de todas las suscripciones
+      azure_rm_subscription_info:
+      register: subscriptions_info
+
+    - name: 2. Iterar y recolectar datos en lotes por cada suscripción
+      include_tasks: process_subscription_optimized.yml
+      loop: "{{ subscriptions_info.subscriptions }}"
+      loop_control:
+        loop_var: sub
+
+    - name: 3. Generar el archivo JSON final para AWX
+      ansible.builtin.copy: # Usamos 'copy' para volcar una variable JSON/YAML
+        content: "{{ awx_inventory_output | to_nice_json }}"
+        dest: "{{ output_json_path }}"
+      vars:
+        # Crea la estructura JSON requerida por el inventario dinámico
+        awx_inventory_output:
+          _meta:
+            hostvars: {}
+          all:
+            children:
+              vms_azure:
+                hosts: "{{ vms_final_list | map(attribute='name') | list }}"
+                vars:
+                  ansible_connection: azure
+      run_once: true
+      delegate_to: localhost
+      when: vms_final_list | length > 0
